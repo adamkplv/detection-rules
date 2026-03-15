@@ -1,0 +1,191 @@
+title: Suspicious Process Execution — Living Off the Land Binaries (LOLBins)
+id: e7h5g6i8-9j0f-1234-efab-325678901234
+status: stable
+description: >
+  Detects abuse of legitimate Windows and Linux system binaries to execute
+  code, download payloads, or establish persistence — commonly known as
+  Living Off the Land (LOL) techniques. These binaries are trusted by the OS
+  but frequently abused by threat actors to evade detection.
+references:
+  - https://attack.mitre.org/techniques/T1218/
+  - https://lolbas-project.github.io/
+  - https://gtfobins.github.io/
+author: Adam Peterson
+date: 2025-03-09
+modified: 2025-03-09
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1218          # System Binary Proxy Execution
+  - attack.t1059          # Command and Scripting Interpreter
+  - attack.t1105          # Ingress Tool Transfer
+
+# ─── Windows LOLBins ──────────────────────────────────────────────────────────
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  certutil_download:
+    Image|endswith: '\certutil.exe'
+    CommandLine|contains|any:
+      - '-urlcache'
+      - '-decode'
+      - '-encode'
+      - 'http'
+      - 'ftp'
+
+  mshta_suspicious:
+    Image|endswith: '\mshta.exe'
+    CommandLine|contains|any:
+      - 'http'
+      - 'javascript'
+      - 'vbscript'
+
+  regsvr32_suspicious:
+    Image|endswith: '\regsvr32.exe'
+    CommandLine|contains|any:
+      - '/s'
+      - '/i'
+      - 'scrobj.dll'
+      - 'http'
+
+  rundll32_suspicious:
+    Image|endswith: '\rundll32.exe'
+    CommandLine|contains|any:
+      - 'javascript'
+      - 'shell32.dll,ShellExec_RunDLL'
+      - 'pcwutl.dll'
+
+  bitsadmin_download:
+    Image|endswith: '\bitsadmin.exe'
+    CommandLine|contains|any:
+      - '/transfer'
+      - '/download'
+      - 'http'
+
+  wmic_exec:
+    Image|endswith: '\wmic.exe'
+    CommandLine|contains|any:
+      - 'process call create'
+      - 'shadowcopy delete'    # Ransomware indicator
+
+  powershell_encoded:
+    Image|endswith|any:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+    CommandLine|contains|any:
+      - '-enc '
+      - '-EncodedCommand'
+      - '-ec '
+      - 'IEX'
+      - 'Invoke-Expression'
+      - 'DownloadString'
+      - 'DownloadFile'
+      - '-nop'               # -NoProfile bypass
+      - 'bypass'             # ExecutionPolicy bypass
+
+  condition: 1 of (certutil_download, mshta_suspicious, regsvr32_suspicious,
+                    rundll32_suspicious, bitsadmin_download, wmic_exec,
+                    powershell_encoded)
+falsepositives:
+  - certutil used legitimately by SCCM/WSUS for cert management
+  - PowerShell automation scripts using encoded commands for special characters
+  - Legitimate remote admin tools
+level: high
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+
+---
+title: Suspicious Process Execution — Linux LOLBins & Shell Spawning
+id: e7h5g6i8-9j0f-1234-efab-325678901235
+status: stable
+description: >
+  Detects suspicious use of Linux system binaries for code execution, reverse
+  shells, or payload download — including curl/wget pipelines, Python/Perl
+  one-liners, and unexpected interactive shells spawned from service processes.
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  download_execute:
+    # Classic: curl | bash or wget -O- | sh
+    CommandLine|contains|any:
+      - 'curl.*|.*bash'
+      - 'curl.*|.*sh'
+      - 'wget.*|.*bash'
+      - 'wget.*|.*sh'
+      - 'curl.*-o.*&&'
+      - 'bash -i'
+
+  python_reverse_shell:
+    Image|contains|any:
+      - 'python'
+      - 'python3'
+      - 'perl'
+      - 'ruby'
+    CommandLine|contains|any:
+      - 'socket'
+      - 'connect'
+      - 'exec('
+      - 'system('
+      - 'os.popen'
+      - 'pty.spawn'
+      - '/dev/tcp'
+
+  shell_from_service:
+    # Shells spawned from web servers, databases — classic webshell indicator
+    ParentImage|contains|any:
+      - 'apache2'
+      - 'httpd'
+      - 'nginx'
+      - 'tomcat'
+      - 'mysqld'
+      - 'postgres'
+      - 'mongod'
+    Image|endswith|any:
+      - '/bash'
+      - '/sh'
+      - '/dash'
+      - '/zsh'
+      - '/python'
+      - '/python3'
+      - '/perl'
+
+  chmod_suid:
+    Image|endswith: '/chmod'
+    CommandLine|contains|any:
+      - '+s'
+      - '4755'
+      - '4777'
+      - 'u+s'
+
+  condition: 1 of (download_execute, python_reverse_shell, shell_from_service, chmod_suid)
+falsepositives:
+  - Legitimate Python automation for socket-based monitoring
+  - Developers testing web applications locally
+  - Config management tools (Ansible, Chef) spawning shells
+level: high
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - Pid
+
+# ─── Notes ────────────────────────────────────────────────────────────────────
+# For Windows: enable Sysmon (Event IDs 1, 3, 7) for reliable process_creation logs.
+# For Linux: auditd with execve rules, or Falco, provides process_creation events.
+#
+# High-confidence indicators (rarely legitimate):
+#   - wmic shadowcopy delete (ransomware pre-cursor)
+#   - Shell spawned from nginx/apache parent
+#   - certutil -urlcache from non-admin user
+#
+# Medium-confidence (tune before alerting):
+#   - PowerShell -enc (used legitimately by some tools)
+#   - curl piped to shell (common in install scripts)
+# ──────────────────────────────────────────────────────────────────────────────

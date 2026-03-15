@@ -1,0 +1,115 @@
+title: Port Scan Pattern Detected
+id: d6g4f5h7-8i9e-0123-defa-214567890123
+status: stable
+description: >
+  Detects port scanning activity by identifying a single source IP making
+  connection attempts to an unusually high number of distinct destination ports
+  in a short time window. Covers both horizontal (many hosts) and vertical
+  (many ports on one host) scan patterns.
+references:
+  - https://attack.mitre.org/techniques/T1046/
+  - https://nmap.org/book/man-port-scanning-techniques.html
+author: Adam Peterson
+date: 2025-03-09
+modified: 2025-03-09
+tags:
+  - attack.discovery
+  - attack.t1046          # Network Service Discovery
+  - attack.reconnaissance
+  - attack.t1595.001      # Active Scanning: Scanning IP Blocks
+
+# ─── Firewall / Network Log Variant ──────────────────────────────────────────
+logsource:
+  category: firewall
+detection:
+  selection:
+    action|contains|any:
+      - 'deny'
+      - 'drop'
+      - 'reject'
+      - 'blocked'
+  timeframe: 30s
+  condition: selection | count(dst_port) by src_ip > 30   # >30 unique ports in 30s
+falsepositives:
+  - Authorized vulnerability scanners (Nessus, Qualys, Rapid7)
+  - Network monitoring systems
+  - Misconfigured applications doing broad port health checks
+level: medium
+fields:
+  - src_ip
+  - dst_ip
+  - dst_port
+  - action
+  - protocol
+
+---
+title: Nmap or Common Scanner Binary Execution
+id: d6g4f5h7-8i9e-0123-defa-214567890124
+status: stable
+description: >
+  Detects execution of well-known port scanning and reconnaissance tools on a host.
+  Legitimate use should be rare outside of authorized security assessments.
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    Image|endswith|any:
+      - '/nmap'
+      - '/masscan'
+      - '/zmap'
+      - '/unicornscan'
+      - '/netdiscover'
+      - '/angry_ip_scanner'
+    CommandLine|contains|any:
+      - '-sS'       # SYN scan
+      - '-sU'       # UDP scan
+      - '-sV'       # Version detection
+      - '-A'        # Aggressive scan
+      - '-p-'       # All ports
+      - '--script'  # NSE scripts
+  condition: selection
+falsepositives:
+  - Authorized pen test or red team activity
+  - Security team running scheduled scans
+level: high
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+
+---
+title: Port Scan Pattern Detected (Windows Firewall)
+id: d6g4f5h7-8i9e-0123-defa-214567890125
+status: stable
+description: >
+  Windows Firewall log variant — detects high rate of denied outbound connection
+  attempts to varied ports, suggesting scanning activity from a Windows host.
+logsource:
+  product: windows
+  service: firewall
+detection:
+  selection:
+    Action: 'DROP'
+    Direction: 'SEND'
+  timeframe: 60s
+  condition: selection | count(DestPort) by SourceIP > 25
+falsepositives:
+  - Same as above
+level: medium
+fields:
+  - SourceIP
+  - DestIP
+  - DestPort
+  - Protocol
+
+# ─── Notes ────────────────────────────────────────────────────────────────────
+# Thresholds to tune per environment:
+#   Internal networks: lower threshold (>15 ports) since traffic is expected to be bounded
+#   Internet-facing: higher threshold (>50 ports) to reduce false positives from CDN/health checks
+#
+# Known scanner source IPs to whitelist (add to filter):
+#   - Your Nessus/Qualys scanner IPs
+#   - SOC tooling IPs
+# ──────────────────────────────────────────────────────────────────────────────

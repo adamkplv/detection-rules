@@ -1,0 +1,78 @@
+title: Excessive Failed Login Attempts
+id: b4e2d3f5-6f7c-8901-bcde-f02345678901
+status: stable
+description: >
+  Detects an abnormal number of failed authentication events for a single account
+  across platforms (Windows Event Log, Linux PAM, macOS). May indicate password
+  spraying, credential stuffing, or a compromised automation script.
+references:
+  - https://attack.mitre.org/techniques/T1110/
+  - https://docs.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625
+author: Adam Peterson
+date: 2025-03-09
+modified: 2025-03-09
+tags:
+  - attack.credential_access
+  - attack.t1110          # Brute Force
+  - attack.t1110.003      # Password Spraying
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4625           # An account failed to log on
+    SubStatus|contains|any:
+      - '0xC000006A'        # Bad password
+      - '0xC0000064'        # Unknown username
+      - '0xC000006D'        # Logon failure (generic)
+  filter_machine_accounts:
+    # Suppress noise from computer account auth failures (end with $)
+    TargetUserName|endswith: '$'
+  timeframe: 300s           # 5-minute window
+  condition: selection and not filter_machine_accounts | count(TargetUserName) by TargetUserName > 20
+falsepositives:
+  - Users repeatedly mistyping their password
+  - Expired credentials in scheduled tasks or services
+  - Password change not propagated to all systems
+level: medium
+fields:
+  - TargetUserName
+  - IpAddress
+  - WorkstationName
+  - LogonType
+  - SubStatus
+
+---
+# ─── Linux / macOS Variant ────────────────────────────────────────────────────
+title: Excessive Failed Login Attempts (Linux/macOS)
+id: b4e2d3f5-6f7c-8901-bcde-f02345678902
+status: stable
+description: >
+  Linux/macOS counterpart — detects excessive PAM or sshd authentication failures
+  for a single user account within a short window.
+logsource:
+  product: linux
+  service: auth
+detection:
+  selection:
+    message|contains|any:
+      - 'authentication failure'
+      - 'Failed password'
+      - 'FAILED LOGIN'
+  timeframe: 300s
+  condition: selection | count(user) by user > 15
+falsepositives:
+  - Same as Windows variant above
+level: medium
+fields:
+  - user
+  - src_ip
+  - program
+
+# ─── Notes ────────────────────────────────────────────────────────────────────
+# Windows LogonType values of interest:
+#   2  = Interactive (console)
+#   3  = Network (SMB, net use)
+#   10 = RemoteInteractive (RDP)
+# Filtering on LogonType: 3 or 10 increases signal-to-noise for remote attacks.
+# ──────────────────────────────────────────────────────────────────────────────

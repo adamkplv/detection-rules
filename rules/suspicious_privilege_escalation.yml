@@ -1,0 +1,122 @@
+title: Suspicious Privilege Escalation Attempt
+id: c5f3e4g6-7h8d-9012-cdef-103456789012
+status: experimental
+description: >
+  Detects common privilege escalation techniques including sudo abuse, SUID binary
+  execution, token manipulation on Windows, and unexpected addition of users to
+  privileged groups. Covers MITRE ATT&CK techniques across T1548 and T1134.
+references:
+  - https://attack.mitre.org/techniques/T1548/
+  - https://attack.mitre.org/techniques/T1134/
+  - https://gtfobins.github.io/
+author: Adam Peterson
+date: 2025-03-09
+modified: 2025-03-09
+tags:
+  - attack.privilege_escalation
+  - attack.t1548.001    # Abuse Elevation Control: setuid/setgid
+  - attack.t1548.003    # Abuse Elevation Control: sudo/sudoedit
+  - attack.t1134        # Access Token Manipulation (Windows)
+  - attack.defense_evasion
+
+# ─── Linux: sudo abuse / SUID GTFOBins ───────────────────────────────────────
+logsource:
+  product: linux
+  service: auth
+detection:
+  sudo_unusual_commands:
+    program: sudo
+    message|contains|any:
+      # GTFOBins — binaries commonly used for privesc via sudo
+      - 'COMMAND=/bin/bash'
+      - 'COMMAND=/bin/sh'
+      - 'COMMAND=/usr/bin/python'
+      - 'COMMAND=/usr/bin/python3'
+      - 'COMMAND=/usr/bin/perl'
+      - 'COMMAND=/usr/bin/ruby'
+      - 'COMMAND=/usr/bin/vim'
+      - 'COMMAND=/usr/bin/nano'
+      - 'COMMAND=/usr/bin/less'
+      - 'COMMAND=/usr/bin/more'
+      - 'COMMAND=/usr/bin/awk'
+      - 'COMMAND=/usr/bin/find'
+      - 'COMMAND=/usr/bin/nmap'
+      - 'COMMAND=/usr/bin/env'
+  sudo_root_shell:
+    message|contains:
+      - 'TTY=unknown'       # sudo without terminal — script/automation abuse
+  condition: sudo_unusual_commands or sudo_root_shell
+falsepositives:
+  - Legitimate admin using vim/nano via sudo for config editing
+  - Authorized security testing
+level: high
+fields:
+  - user
+  - command
+  - pwd
+
+---
+title: Suspicious User Added to Privileged Group
+id: c5f3e4g6-7h8d-9012-cdef-103456789013
+status: stable
+description: >
+  Detects a user being added to a high-privilege group (wheel, sudo, admin,
+  docker, disk) which can provide root-equivalent access.
+logsource:
+  product: linux
+  service: auth
+detection:
+  selection:
+    message|contains|any:
+      - 'added to group sudo'
+      - 'added to group wheel'
+      - 'added to group admin'
+      - 'added to group docker'   # docker group = effective root
+      - 'added to group disk'
+      - 'usermod'
+      - 'gpasswd -a'
+  condition: selection
+falsepositives:
+  - Authorized IT admin provisioning new accounts
+level: high
+fields:
+  - user
+  - group
+
+---
+title: Windows Token Privilege Escalation Indicators
+id: c5f3e4g6-7h8d-9012-cdef-103456789014
+status: experimental
+description: >
+  Detects Windows Event ID 4672 (special privileges assigned) combined with
+  non-admin accounts, or 4648 (explicit credential use) — common in token
+  impersonation and pass-the-hash scenarios.
+logsource:
+  product: windows
+  service: security
+detection:
+  special_logon:
+    EventID: 4672              # Special privileges assigned to new logon
+  filter_expected_admins:
+    SubjectUserName|endswith: 'Admin'
+  suspicious_explicit_creds:
+    EventID: 4648              # Logon using explicit credentials
+    TargetServerName|contains|any:
+      - 'localhost'
+      - '127.0.0.1'
+  condition: (special_logon and not filter_expected_admins) or suspicious_explicit_creds
+falsepositives:
+  - Legitimate service accounts with special privileges
+  - IT admin tools using explicit credentials
+level: medium
+fields:
+  - SubjectUserName
+  - PrivilegeList
+  - TargetUserName
+  - IpAddress
+
+# ─── Notes ────────────────────────────────────────────────────────────────────
+# For Linux: also review /var/log/secure (RHEL/CentOS) or /var/log/auth.log (Debian)
+# The docker group is frequently overlooked — membership is equivalent to root.
+# Tune filter_expected_admins to match your naming convention.
+# ──────────────────────────────────────────────────────────────────────────────

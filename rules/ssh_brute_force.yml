@@ -1,0 +1,48 @@
+title: SSH Brute Force Attempt
+id: a3f1c2d4-5e6b-7890-abcd-ef1234567890
+status: stable
+description: >
+  Detects multiple failed SSH authentication attempts from a single source IP
+  within a short time window, indicating a brute-force or credential stuffing attack.
+references:
+  - https://attack.mitre.org/techniques/T1110/001/
+  - https://www.elastic.co/guide/en/siem/guide/current/ssh-brute-force.html
+author: Adam Peterson
+date: 2025-03-09
+modified: 2025-03-09
+tags:
+  - attack.credential_access
+  - attack.t1110.001   # Brute Force: Password Guessing
+  - attack.t1110.003   # Brute Force: Password Spraying
+logsource:
+  product: linux
+  service: auth
+detection:
+  selection:
+    # Matches sshd "Failed password" or "Invalid user" log lines
+    program: sshd
+    message|contains|any:
+      - 'Failed password'
+      - 'Invalid user'
+      - 'Failed publickey'
+      - 'authentication failure'
+  timeframe: 60s
+  condition: selection | count(src_ip) by src_ip > 10
+falsepositives:
+  - Misconfigured automation or monitoring tools with wrong credentials
+  - Penetration testing activity (authorized)
+level: medium
+fields:
+  - src_ip
+  - user
+  - port
+  - program
+
+# ─── Notes ────────────────────────────────────────────────────────────────────
+# Tune the count threshold (>10 in 60s) to match your environment's baseline.
+# Consider escalating to HIGH if the source IP is not in a known allowlist.
+# Pair with rule: excessive_failed_logins.yml for cross-platform coverage.
+#
+# Example matching log line (Linux /var/log/auth.log):
+#   Mar  9 14:22:01 server sshd[12345]: Failed password for root from 192.168.1.50 port 54321 ssh2
+# ──────────────────────────────────────────────────────────────────────────────

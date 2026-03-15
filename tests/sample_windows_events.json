@@ -1,0 +1,63 @@
+[
+  {
+    "_comment": "Windows Event 4625 — Failed logon (should trigger excessive_failed_logins.yml)",
+    "EventID": 4625,
+    "TimeCreated": "2025-03-09T14:22:01Z",
+    "TargetUserName": "administrator",
+    "IpAddress": "203.0.113.45",
+    "WorkstationName": "UNKNOWN",
+    "LogonType": 3,
+    "SubStatus": "0xC000006A",
+    "FailureReason": "Unknown user name or bad password"
+  },
+  {
+    "EventID": 4625,
+    "TimeCreated": "2025-03-09T14:22:05Z",
+    "TargetUserName": "administrator",
+    "IpAddress": "203.0.113.45",
+    "WorkstationName": "UNKNOWN",
+    "LogonType": 3,
+    "SubStatus": "0xC000006A"
+  },
+  {
+    "EventID": 4625,
+    "TimeCreated": "2025-03-09T14:22:09Z",
+    "TargetUserName": "administrator",
+    "IpAddress": "203.0.113.45",
+    "LogonType": 3,
+    "SubStatus": "0xC000006A"
+  },
+  {
+    "_comment": "Machine account failure — should be FILTERED by filter_machine_accounts",
+    "EventID": 4625,
+    "TimeCreated": "2025-03-09T14:22:10Z",
+    "TargetUserName": "WORKSTATION01$",
+    "IpAddress": "10.0.0.25",
+    "LogonType": 3,
+    "SubStatus": "0xC000006A"
+  },
+  {
+    "_comment": "Windows Event 4672 — Special privileges + non-admin user (should trigger privilege escalation)",
+    "EventID": 4672,
+    "TimeCreated": "2025-03-09T14:30:00Z",
+    "SubjectUserName": "jdoe",
+    "SubjectDomainName": "CORP",
+    "PrivilegeList": "SeDebugPrivilege\nSeImpersonatePrivilege\nSeTcbPrivilege"
+  },
+  {
+    "_comment": "Windows Event 4648 — Explicit credentials to localhost (should trigger token escalation rule)",
+    "EventID": 4648,
+    "TimeCreated": "2025-03-09T14:31:00Z",
+    "SubjectUserName": "jdoe",
+    "TargetUserName": "administrator",
+    "TargetServerName": "localhost",
+    "IpAddress": "127.0.0.1"
+  },
+  {
+    "_comment": "Legitimate admin logon — should NOT trigger (filter_expected_admins)",
+    "EventID": 4672,
+    "TimeCreated": "2025-03-09T14:35:00Z",
+    "SubjectUserName": "SysAdmin",
+    "PrivilegeList": "SeDebugPrivilege"
+  }
+]

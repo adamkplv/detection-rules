@@ -1,0 +1,206 @@
+title: Suspicious Persistence Mechanism Established
+id: f8i6h7j9-0k1g-2345-fabc-436789012345
+status: stable
+description: >
+  Detects common persistence techniques across Windows and Linux, including
+  registry Run key modifications, new scheduled tasks, cron job creation,
+  and modifications to shell startup files. These are frequently used by
+  malware and threat actors to survive reboots.
+references:
+  - https://attack.mitre.org/techniques/T1547/
+  - https://attack.mitre.org/techniques/T1053/
+  - https://attack.mitre.org/techniques/T1037/
+author: Adam Peterson
+date: 2025-03-09
+modified: 2025-03-09
+tags:
+  - attack.persistence
+  - attack.t1547.001    # Boot/Logon Autostart: Registry Run Keys
+  - attack.t1053.005    # Scheduled Task/Job: Scheduled Task (Windows)
+  - attack.t1053.003    # Scheduled Task/Job: Cron (Linux)
+  - attack.t1037.004    # Boot or Logon Initialization Scripts
+  - attack.t1546.004    # Event Triggered Execution: Unix Shell Config Modification
+
+# ─── Windows: Registry Run Key Modification ──────────────────────────────────
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  run_key_write:
+    TargetObject|contains|any:
+      - '\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+      - '\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
+      - '\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+      - '\SYSTEM\CurrentControlSet\Services'
+      - '\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders'
+      - '\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+  filter_known_good:
+    # Add known-good software entries to reduce FP
+    Details|contains|any:
+      - 'OneDrive.exe'
+      - 'Teams.exe'
+      - 'SecurityHealth.exe'
+  condition: run_key_write and not filter_known_good
+falsepositives:
+  - Legitimate software installation writing Run keys
+  - IT management tools (endpoint agents, AV)
+level: medium
+fields:
+  - TargetObject
+  - Details
+  - Image
+  - User
+
+---
+title: New Scheduled Task Created via Command Line
+id: f8i6h7j9-0k1g-2345-fabc-436789012346
+status: stable
+description: >
+  Detects creation of a new Windows scheduled task using schtasks.exe or
+  PowerShell New-ScheduledTask, particularly when pointing to suspicious
+  locations like temp directories or encoded commands.
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  schtasks_create:
+    Image|endswith: '\schtasks.exe'
+    CommandLine|contains: '/create'
+
+  schtasks_suspicious_path:
+    Image|endswith: '\schtasks.exe'
+    CommandLine|contains|any:
+      - '\Temp\'
+      - '\AppData\Local\Temp'
+      - '\AppData\Roaming'
+      - 'C:\Users\Public'
+      - 'powershell'
+      - '-enc'
+      - 'cmd /c'
+      - 'wscript'
+      - 'cscript'
+
+  powershell_task:
+    Image|endswith|any:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+    CommandLine|contains|any:
+      - 'New-ScheduledTask'
+      - 'Register-ScheduledTask'
+
+  condition: schtasks_create or schtasks_suspicious_path or powershell_task
+falsepositives:
+  - Software installers creating legitimate scheduled tasks
+  - IT automation scripts
+level: medium
+fields:
+  - CommandLine
+  - Image
+  - ParentImage
+  - User
+
+---
+title: Cron Job Added or Modified (Linux/macOS)
+id: f8i6h7j9-0k1g-2345-fabc-436789012347
+status: stable
+description: >
+  Detects writes to cron-related files or directories, which may indicate
+  persistence being established by malware or a threat actor.
+logsource:
+  category: file_event
+  product: linux
+detection:
+  cron_write:
+    TargetFilename|contains|any:
+      - '/etc/cron'
+      - '/var/spool/cron'
+      - '/etc/anacrontab'
+  crontab_cmd:
+    Image|endswith: '/crontab'
+    CommandLine|contains: '-e'   # edit mode
+  condition: cron_write or crontab_cmd
+falsepositives:
+  - Legitimate application installation adding cron jobs
+  - System administrator maintenance
+level: medium
+fields:
+  - TargetFilename
+  - Image
+  - User
+  - CommandLine
+
+---
+title: Shell Startup File Modified (Linux/macOS)
+id: f8i6h7j9-0k1g-2345-fabc-436789012348
+status: stable
+description: >
+  Detects modifications to shell initialization files (.bashrc, .bash_profile,
+  .zshrc, /etc/profile.d/) which attackers use to execute code on every shell
+  session — a stealthy, persistent backdoor technique.
+logsource:
+  category: file_event
+  product: linux
+detection:
+  shell_startup_write:
+    TargetFilename|endswith|any:
+      - '/.bashrc'
+      - '/.bash_profile'
+      - '/.bash_login'
+      - '/.profile'
+      - '/.zshrc'
+      - '/.zprofile'
+    TargetFilename|contains|any:
+      - '/root/'
+      - '/home/'
+      - '/etc/profile'
+  profile_d_write:
+    TargetFilename|contains: '/etc/profile.d/'
+    TargetFilename|endswith: '.sh'
+  condition: shell_startup_write or profile_d_write
+falsepositives:
+  - User legitimately modifying their own shell config
+  - Package managers (apt, yum, brew) updating profile scripts
+level: medium
+fields:
+  - TargetFilename
+  - Image
+  - User
+
+---
+title: LaunchAgent or LaunchDaemon Created (macOS)
+id: f8i6h7j9-0k1g-2345-fabc-436789012349
+status: stable
+description: >
+  Detects creation of new plist files in macOS LaunchAgent or LaunchDaemon
+  directories, which are the primary persistence mechanism on macOS.
+  Malware frequently drops .plist files here to survive reboots.
+logsource:
+  category: file_event
+  product: macos
+detection:
+  launchagent_write:
+    TargetFilename|contains|any:
+      - '/Library/LaunchAgents/'
+      - '/Library/LaunchDaemons/'
+      - '/System/Library/LaunchAgents/'
+    TargetFilename|endswith: '.plist'
+  condition: launchagent_write
+falsepositives:
+  - Software installation creating legitimate launch items
+  - macOS system updates
+level: medium
+fields:
+  - TargetFilename
+  - Image
+  - User
+
+# ─── Notes ────────────────────────────────────────────────────────────────────
+# For Windows registry events: requires Sysmon EventID 13 (RegistryEvent - Value Set)
+# For Linux file events: requires auditd with -w watches on cron dirs, or Falco
+# For macOS: requires ESF (Endpoint Security Framework) or a compatible EDR
+#
+# High-confidence escalation triggers:
+#   - Any persistence written from \Temp\ or /tmp/
+#   - Any persistence written by a process with no parent (orphaned)
+#   - LaunchDaemon created by non-root user
+# ──────────────────────────────────────────────────────────────────────────────
